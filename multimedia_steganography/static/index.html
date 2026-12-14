@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Multimedia Steganography</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>🔐 Multimedia Steganography</h1>
+    <p class="sub">Hide encrypted payloads inside images, audio, or video.</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Hide a message</h2>
+      <form id="hide-form">
+        <label>Cover media (image / wav / mp4)
+          <input type="file" name="cover" required accept=".png,.bmp,.tiff,.wav,.mp4,.avi,.mov,.mkv">
+        </label>
+        <label>Secret file
+          <input type="file" name="secret" required>
+        </label>
+        <label>Password
+          <input type="password" name="password" required minlength="4">
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" name="compress" checked> Compress payload
+        </label>
+        <button type="submit">Hide</button>
+        <div class="capacity" id="capacity-hint">Choose a cover to see capacity.</div>
+        <div class="result" id="hide-result"></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Extract a message</h2>
+      <form id="extract-form">
+        <label>Stego file
+          <input type="file" name="stego" required>
+        </label>
+        <label>Password
+          <input type="password" name="password" required>
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" name="decompress" checked> Decompress payload
+        </label>
+        <button type="submit">Extract</button>
+        <div class="result" id="extract-result"></div>
+      </form>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

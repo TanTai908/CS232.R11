@@ -1,0 +1,13 @@
+capacity,chi_square_cover,chi_square_stego,cover,embed_seconds,encrypted_size,extract_seconds,method,payload_size,psnr,required,size_label,ssim,status
+11591,76.194,68.105,cover.png,0.0876,1055,0.0757,standard_lsb,1000,61.583,,small,0.999675,ok
+11591,,,cover.png,,,,standard_lsb,50000,,50070,medium,,skipped_too_large
+11591,,,cover.png,,,,standard_lsb,200000,,200115,large,,skipped_too_large
+4612,76.194,75.354,cover.png,0.0368,1055,0.0402,adaptive_lsb,1000,61.6,,small,0.999954,ok
+4612,,,cover.png,,,,adaptive_lsb,50000,,50070,medium,,skipped_too_large
+4612,,,cover.png,,,,adaptive_lsb,200000,,200115,large,,skipped_too_large
+445528,41.037,40.924,cover2.png,3.6546,1055,2.8674,standard_lsb,1000,77.369,,small,0.999985,ok
+445528,41.037,36.18,cover2.png,3.8714,50070,3.5631,standard_lsb,50000,60.64,,medium,0.999186,ok
+445528,41.037,25.063,cover2.png,5.288,200115,4.1739,standard_lsb,200000,54.619,,large,0.99527,ok
+178210,41.037,41.04,cover2.png,1.814,1055,1.5488,adaptive_lsb,1000,77.335,,small,0.999994,ok
+178210,41.037,40.984,cover2.png,1.758,50070,1.5842,adaptive_lsb,50000,60.64,,medium,0.999741,ok
+178210,,,cover2.png,,,,adaptive_lsb,200000,,200115,large,,skipped_too_large
