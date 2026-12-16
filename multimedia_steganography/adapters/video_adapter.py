@@ -1,147 +1,362 @@
-import os, subprocess, tempfile, shutil
+
+import subprocess
+import tempfile
 from pathlib import Path
+
+import numpy as np
 from PIL import Image
 
 from core.bitstream import (
-    bytes_to_bits, bits_to_bytes, build_header, parse_header,
-    HEADER_SIZE, shuffled_indices,
+    bytes_to_bits,
+    bits_to_bytes,
+    build_header,
+    parse_header,
+    HEADER_SIZE,
+    shuffled_indices,
 )
 from core.media import MediaAdapter
 
 
 def _ffmpeg(*args):
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], check=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args],
+        check=True,
+    )
 
 
-def _ffprobe_fps(path):
-    out = subprocess.check_output([
-        "ffprobe", "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=r_frame_rate",
-        "-of", "default=noprint_wrappers=1:nokey=1", path,
-    ], text=True).strip()
-    num, den = out.split("/")
-    return float(num) / float(den)
+def _ffprobe(path, entries):
+    return subprocess.check_output(
+        [
+            "ffprobe",
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", f"stream={entries}",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        text=True,
+    ).strip()
+
+
+def _video_info(path):
+    fps_text = _ffprobe(path, "r_frame_rate")
+    width_text = _ffprobe(path, "width")
+    height_text = _ffprobe(path, "height")
+
+    num, den = fps_text.split("/")
+
+    if int(den) == 0:
+        raise ValueError("Invalid video frame rate.")
+
+    fps = int(num) / int(den)
+    width = int(width_text)
+    height = int(height_text)
+
+    if fps <= 0 or width <= 0 or height <= 0:
+        raise ValueError("Invalid video properties.")
+
+    return fps, width, height
+
+
+def _decode_frames(video_path, output_dir):
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    _ffmpeg(
+        "-i", str(video_path),
+        "-map", "0:v:0",
+        "-fps_mode", "passthrough",
+        str(output_dir / "%06d.png"),
+    )
+
+    frames = sorted(output_dir.glob("*.png"))
+
+    if not frames:
+        raise ValueError("Video contains no decodable frames.")
+
+    return frames
 
 
 class VideoAdapter(MediaAdapter):
     name = "video"
 
     def capacity_bytes(self, path):
-        """Capacity = one frame's LSB capacity × number of frames."""
         with tempfile.TemporaryDirectory() as tmp:
-            frames_dir = Path(tmp) / "f"
-            frames_dir.mkdir()
-            _ffmpeg("-i", path, "-qscale:v", "2", str(frames_dir / "%06d.png"))
-            first = sorted(frames_dir.glob("*.png"))[0]
-            img = Image.open(first).convert("RGB")
-            per_frame = (img.width * img.height * 3) // 8
-            count = len(list(frames_dir.glob("*.png")))
-            return per_frame * count - HEADER_SIZE
+            frames = _decode_frames(
+                path,
+                Path(tmp) / "frames",
+            )
+
+            total_channels = 0
+
+            for frame_path in frames:
+                with Image.open(frame_path) as img:
+                    rgb = np.asarray(img.convert("RGB"))
+
+                total_channels += rgb.size
+
+            return max(
+                0,
+                total_channels // 8 - HEADER_SIZE,
+            )
 
     def encode(self, cover_path, out_path, payload, password):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            frames_dir = tmp / "frames"; frames_dir.mkdir()
-            stego_dir = tmp / "stego";   stego_dir.mkdir()
 
-            # 1. decode video -> PNG frames
-            _ffmpeg("-i", cover_path, "-qscale:v", "2", str(frames_dir / "%06d.png"))
-            frame_paths = sorted(frames_dir.glob("*.png"))
+            frames_dir = tmp / "frames"
+            stego_dir = tmp / "stego"
 
-            # 2. build bitstream, walk frames in shuffled frame order
+            frame_paths = _decode_frames(
+                cover_path,
+                frames_dir,
+            )
+
+            # Prepare header and payload.
             data = build_header(payload) + payload
-            bits = list(bytes_to_bits(data))
+            bits = np.fromiter(
+                bytes_to_bits(data),
+                dtype=np.uint8,
+            )
 
-            frame_order = shuffled_indices(len(frame_paths), password)
-            frame_width = frame_height = None
+            # Calculate actual capacity.
+            total_channels = 0
+
+            for fp in frame_paths:
+                with Image.open(fp) as img:
+                    total_channels += (
+                        img.width * img.height * 3
+                    )
+
+            if len(bits) > total_channels:
+                raise ValueError(
+                    "Payload exceeds video capacity."
+                )
+
+            stego_dir.mkdir()
+
+            frame_order = shuffled_indices(
+                len(frame_paths),
+                password,
+            )
+
             bit_idx = 0
 
             for fi in frame_order:
+                fp = frame_paths[fi]
+
+                with Image.open(fp) as img:
+                    rgb = np.array(
+                        img.convert("RGB"),
+                        dtype=np.uint8,
+                    )
+
+                flat = rgb.reshape(-1)
+
+                channel_order = shuffled_indices(
+                    flat.size,
+                    password + str(fi),
+                )
+
+                count = min(
+                    len(channel_order),
+                    len(bits) - bit_idx,
+                )
+
+                if count > 0:
+                    indices = np.asarray(
+                        channel_order[:count],
+                        dtype=np.intp,
+                    )
+
+                    flat[indices] = (
+                        (flat[indices] & 0xFE)
+                        | bits[bit_idx:bit_idx + count]
+                    )
+
+                    bit_idx += count
+
+                Image.fromarray(
+                    flat.reshape(rgb.shape),
+                    mode="RGB",
+                ).save(stego_dir / fp.name)
+
                 if bit_idx >= len(bits):
                     break
-                fp = frame_paths[fi]
-                img = Image.open(fp).convert("RGB")
-                frame_width, frame_height = img.size
-                flat = [c for px in img.get_flattened_data() for c in px]
 
-                # also shuffle channels within each frame
-                ch_order = shuffled_indices(len(flat), password + str(fi))
-                for ch_idx in ch_order:
-                    if bit_idx >= len(bits):
-                        break
-                    flat[ch_idx] = (flat[ch_idx] & 0xFE) | bits[bit_idx]
-                    bit_idx += 1
+            if bit_idx != len(bits):
+                raise ValueError(
+                    "Not all payload bits were embedded."
+                )
 
-                new_px = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
-                out_img = Image.new("RGB", img.size)
-                out_img.putdata(new_px)
-                out_img.save(stego_dir / fp.name)
-
-            # copy unused frames verbatim
+            # Copy remaining unchanged frames.
             for fp in frame_paths:
-                if not (stego_dir / fp.name).exists():
-                    shutil.copy(fp, stego_dir / fp.name)
+                target = stego_dir / fp.name
 
-            fps = _ffprobe_fps(cover_path)
+                if not target.exists():
+                    with Image.open(fp) as img:
+                        img.save(target, format="PNG")
 
-            # 3. re-encode video, COPY audio stream to preserve sync
+            fps, _, _ = _video_info(cover_path)
+
+            # Lossless FFV1 video, preserving original audio.
             _ffmpeg(
                 "-framerate", str(fps),
                 "-i", str(stego_dir / "%06d.png"),
-                "-i", cover_path,
-                "-map", "0:v:0", "-map", "1:a?",
-                "-c:v", "libx264", "-crf", "0", "-preset", "ultrafast",
+                "-i", str(cover_path),
+                "-map", "0:v:0",
+                "-map", "1:a?",
+                "-c:v", "ffv1",
+                "-level", "3",
+                "-pix_fmt", "bgr0",
                 "-c:a", "copy",
-                "-pix_fmt", "yuv420p",
+                "-fps_mode", "passthrough",
                 str(out_path),
             )
 
     def decode(self, stego_path, password):
         with tempfile.TemporaryDirectory() as tmp:
-            frames_dir = Path(tmp) / "frames"; frames_dir.mkdir()
-            _ffmpeg("-i", stego_path, str(frames_dir / "%06d.png"))
-            frame_paths = sorted(frames_dir.glob("*.png"))
+            frame_paths = _decode_frames(
+                stego_path,
+                Path(tmp) / "frames",
+            )
 
-            # read header from first frame (must use same frame_order)
-            frame_order = shuffled_indices(len(frame_paths), password)
+            frame_order = shuffled_indices(
+                len(frame_paths),
+                password,
+            )
 
-            def read_bits_from_frames(nbits):
-                out = []
-                idx = 0
+            def read_bits(nbits):
+                output = []
+
                 for fi in frame_order:
-                    if idx >= nbits:
+                    if len(output) >= nbits:
                         break
-                    img = Image.open(frame_paths[fi]).convert("RGB")
-                    flat = [c for px in img.get_flattened_data() for c in px]
-                    ch_order = shuffled_indices(len(flat), password + str(fi))
-                    for ch_idx in ch_order:
-                        if idx >= nbits:
-                            break
-                        out.append(flat[ch_idx] & 1)
-                        idx += 1
-                return out
 
-            header_bits = read_bits_from_frames(HEADER_SIZE * 8)
-            payload_size = parse_header(bits_to_bytes(header_bits))
-            total_bits = (HEADER_SIZE + payload_size) * 8
-            bits = read_bits_from_frames(total_bits)
-            return bits_to_bytes(bits)[HEADER_SIZE:]
+                    with Image.open(frame_paths[fi]) as img:
+                        rgb = np.asarray(
+                            img.convert("RGB"),
+                            dtype=np.uint8,
+                        )
+
+                    flat = rgb.reshape(-1)
+
+                    channel_order = shuffled_indices(
+                        flat.size,
+                        password + str(fi),
+                    )
+
+                    count = min(
+                        len(channel_order),
+                        nbits - len(output),
+                    )
+
+                    indices = np.asarray(
+                        channel_order[:count],
+                        dtype=np.intp,
+                    )
+
+                    output.extend(
+                        (flat[indices] & 1).tolist()
+                    )
+
+                if len(output) != nbits:
+                    raise ValueError(
+                        "Incomplete video payload."
+                    )
+
+                return output
+
+            # Read and validate header.
+            header_bits = read_bits(HEADER_SIZE * 8)
+            header = bits_to_bytes(header_bits)
+
+            payload_size = parse_header(header)
+
+            if payload_size < 0:
+                raise ValueError("Invalid payload length.")
+
+            total_bits = (
+                HEADER_SIZE + payload_size
+            ) * 8
+
+            # Validate available capacity before reading.
+            total_channels = 0
+
+            for fp in frame_paths:
+                with Image.open(fp) as img:
+                    total_channels += (
+                        img.width * img.height * 3
+                    )
+
+            if total_bits > total_channels:
+                raise ValueError(
+                    "Declared payload exceeds video capacity."
+                )
+
+            all_bits = read_bits(total_bits)
+
+            recovered = bits_to_bytes(all_bits)
+
+            if len(recovered) != HEADER_SIZE + payload_size:
+                raise ValueError(
+                    "Recovered payload has an invalid length."
+                )
+
+            return recovered[HEADER_SIZE:]
 
     def quality(self, cover_path, stego_path):
-        # Mean PSNR across a few sampled frames
-        import numpy as np
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            (tmp / "a").mkdir(); (tmp / "b").mkdir()
-            _ffmpeg("-i", cover_path, str(tmp / "a" / "%06d.png"))
-            _ffmpeg("-i", stego_path, str(tmp / "b" / "%06d.png"))
-            a_frames = sorted((tmp / "a").glob("*.png"))
-            b_frames = sorted((tmp / "b").glob("*.png"))
+
+            original_frames = _decode_frames(
+                cover_path,
+                tmp / "original",
+            )
+
+            stego_frames = _decode_frames(
+                stego_path,
+                tmp / "stego",
+            )
+
+            if len(original_frames) != len(stego_frames):
+                raise ValueError(
+                    "Original and stego videos have different frame counts."
+                )
+
             psnrs = []
-            for fa, fb in zip(a_frames[:10], b_frames[:10]):  # sample 10 frames
-                a = np.asarray(Image.open(fa).convert("RGB"), float)
-                b = np.asarray(Image.open(fb).convert("RGB"), float)
+
+            for fa, fb in zip(
+                original_frames[:10],
+                stego_frames[:10],
+            ):
+                with Image.open(fa) as img:
+                    a = np.asarray(
+                        img.convert("RGB"),
+                        dtype=np.float64,
+                    )
+
+                with Image.open(fb) as img:
+                    b = np.asarray(
+                        img.convert("RGB"),
+                        dtype=np.float64,
+                    )
+
+                if a.shape != b.shape:
+                    raise ValueError(
+                        "Original and stego frame dimensions differ."
+                    )
+
                 mse = np.mean((a - b) ** 2)
-                psnrs.append(float("inf") if mse == 0 else 10 * np.log10(255 ** 2 / mse))
-        return {"psnr_mean": float(np.mean(psnrs)),
-                "frames_sampled": len(psnrs)}
+
+                psnr = (
+                100.0
+                if mse == 0
+                else float(10 * np.log10(255 ** 2 / mse))
+            )
+
+                psnrs.append(psnr)
+
+            return {
+                "psnr_mean": float(np.mean(psnrs)),
+                "frames_sampled": len(psnrs),
+            }

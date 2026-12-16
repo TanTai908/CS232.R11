@@ -17,7 +17,7 @@ def get_adapter(media_type: str):
 
 def adapter_for_extension(filename: str):
     ext = filename.rsplit(".", 1)[-1].lower()
-    if ext in {"png", "bmp", "tiff"}:
+    if ext in {"png", "bmp", "tiff", "tif", "jpg", "jpeg", "webp"}:
         return ADAPTERS["image"], "image"
     if ext in {"wav"}:
         return ADAPTERS["audio"], "audio"
