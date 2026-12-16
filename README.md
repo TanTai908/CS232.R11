@@ -1,124 +1,193 @@
-# Secure Steganography – Nén, Mã hóa và Giấu dữ liệu trong ảnh
-
+# Hệ thống giấu tin đa phương tiện an toàn
+**Secure Multimedia Steganography System**  
+**Môn học:** CS232.R11 – Tính toán Đa phương tiện  
+**Trường:** Trường Đại học Công nghệ Thông tin – ĐHQG TP.HCM
 ## 1. Giới thiệu
 
-**Secure Steganography** là dự án ứng dụng kỹ thuật nén dữ liệu, mã hóa và giấu tin trong ảnh nhằm bảo vệ tính bảo mật của tệp tin khi lưu trữ hoặc truyền tải.
+Dự án xây dựng ứng dụng giấu và trích xuất dữ liệu bí mật bên trong các phương tiện đa phương tiện. Hệ thống kết hợp:
 
-Dự án kết hợp ba kỹ thuật chính:
+- **LSB (Least Significant Bit):** nhúng payload vào bit ít quan trọng nhất của mẫu dữ liệu.
+- **AES-GCM:** mã hóa và xác thực payload trước khi nhúng.
+- **zlib:** tùy chọn nén payload để giảm dung lượng cần nhúng.
+- **FastAPI:** cung cấp API cho giao diện web.
+- **FFmpeg:** giải mã và mã hóa video.
 
-- **Data Compression:** Sử dụng Zlib để nén dữ liệu, giảm kích thước tệp cần giấu.
-- **Data Encryption:** Sử dụng AES-256-GCM để mã hóa dữ liệu bằng mật khẩu, đồng thời hỗ trợ kiểm tra tính toàn vẹn của dữ liệu.
-- **Image Steganography:** Sử dụng kỹ thuật Least Significant Bit (LSB) để nhúng dữ liệu đã mã hóa vào các bit ít quan trọng của ảnh.
+Ứng dụng hỗ trợ ba nhóm phương tiện:
 
-Sau khi nhúng dữ liệu, chương trình tạo ra một ảnh PNG có thể sử dụng như ảnh thông thường. Người nhận cần có ảnh đã nhúng và mật khẩu chính xác để trích xuất, giải mã và khôi phục tệp ban đầu.
+| Phương tiện | Định dạng/giới hạn hiện tại | Cách xử lý |
+|---|---|---|
+| Hình ảnh | Đầu ra PNG | Nhúng bit trên các kênh màu |
+| Âm thanh | WAV PCM 16-bit | Nhúng bit trên mẫu âm thanh |
+| Video | Đầu vào MP4; đầu ra MKV/FFV1 | Tách frame, nhúng trên pixel, ghép lại video |
 
+**Lưu ý:** Audio adapter hiện hỗ trợ WAV PCM 16-bit. MP3 có thể được dùng làm tệp bí mật vì nội dung tệp được xem như byte dữ liệu; điều đó không có nghĩa adapter nhúng trực tiếp vào luồng MP3.
 
-## 2. Công nghệ sử dụng
+## 2. Tính năng
 
-| Công nghệ | Vai trò |
-|---|---|
-| Python | Xây dựng chương trình xử lý dữ liệu |
-| Pillow (PIL) | Đọc, xử lý và lưu ảnh |
-| Zlib | Nén và giải nén dữ liệu |
-| AES-256-GCM | Mã hóa và xác thực dữ liệu |
-| Scrypt | Dẫn xuất khóa mã hóa từ mật khẩu trong phiên bản Python |
-| Least Significant Bit (LSB) | Nhúng và trích xuất dữ liệu trong ảnh |
-| Gradio | Xây dựng giao diện web bằng Python (nếu sử dụng `app.py`) |
-| HTML, CSS, JavaScript | Xây dựng giao diện web chạy trên trình duyệt (nếu sử dụng phiên bản HTML) |
+- Tính dung lượng payload tối đa của phương tiện bao phủ.
+- Đóng gói tên tệp gốc cùng nội dung tệp bí mật.
+- Nén payload tùy chọn bằng zlib.
+- Mã hóa payload bằng AES-GCM trước khi nhúng.
+- Trích xuất, giải mã, giải nén và khôi phục tên tệp.
+- Giao diện web để thao tác Hide và Extract.
+- Adapter riêng cho ảnh, âm thanh và video.
 
-## 3. Nguyên lý hoạt động
-
-### 3.1. Quy trình nhúng dữ liệu
-
-1. **Đọc tệp đầu vào:** Đọc dữ liệu nhị phân của tệp cần giấu, chẳng hạn như DOCX, TXT hoặc PDF.
-2. **Nén dữ liệu:** Sử dụng Zlib để giảm kích thước dữ liệu.
-3. **Mã hóa dữ liệu:** Dùng mật khẩu để tạo khóa mã hóa và mã hóa dữ liệu bằng AES-256-GCM.
-4. **Kiểm tra dung lượng:** Xác định ảnh có đủ sức chứa payload đã mã hóa hay không.
-5. **Nhúng dữ liệu:** Ghi dữ liệu vào các bit ít quan trọng của các kênh màu RGB.
-6. **Xuất ảnh:** Lưu ảnh kết quả dưới định dạng PNG để hạn chế việc mất dữ liệu do nén ảnh có tổn hao.
-
-### 3.2. Quy trình trích xuất dữ liệu
-
-1. Đọc ảnh đã nhúng dữ liệu.
-2. Trích xuất phần dữ liệu được lưu trong các bit LSB.
-3. Kiểm tra phần tiêu đề để xác định dữ liệu có đúng định dạng của chương trình hay không.
-4. Nhập mật khẩu để giải mã và xác thực dữ liệu.
-5. Giải nén dữ liệu bằng Zlib.
-6. Khôi phục tệp ban đầu và kiểm tra tính chính xác của dữ liệu.
-
-### 3.3. Sơ đồ tổng quát
-
-**Quá trình nhúng**
-
-Tệp gốc → Nén Zlib → Mã hóa AES-GCM → Nhúng LSB → Ảnh PNG đầu ra
-
-**Quá trình trích xuất**
-
-Ảnh PNG đầu vào → Trích xuất LSB → Giải mã AES-GCM → Giải nén Zlib → Tệp được khôi phục
-
-## 4. Cấu trúc dự án
-
-Cấu trúc tham khảo cho phiên bản Python:
+## 3. Kiến trúc
 
 ```text
-secure_steganography/
-├── src/
-│   └── steganography.py
-├── output/
-│   └── stego.png
-├── main.py
-├── app.py
-├── secure_steganography.html
+Web UI (HTML / CSS / JavaScript)
+              |
+              v
+        FastAPI server
+              |
+       +------+------+
+       |             |
+   Hide API      Extract API
+       |             |
+       v             v
+  Pack filename   Read header
+  Compress        Extract payload
+  AES-GCM         AES-GCM decrypt
+       |           Decompress
+       v           Restore filename
+  Media adapter       |
+       |              v
+       +------> Recovered file
+       |
+  +----+----------+
+  |       |       |
+Image   Audio   Video
+adapter adapter adapter
+                  |
+                FFmpeg
+```
+
+Các adapter triển khai các thao tác chung như tính capacity, nhúng dữ liệu và trích xuất dữ liệu. Backend chịu trách nhiệm điều phối pipeline và xử lý tệp tải lên/tải xuống.
+
+## 4. Quy trình hoạt động
+
+### 4.1. Giấu tin
+
+1. Người dùng chọn cover media, secret file và mật khẩu.
+2. Backend đóng gói tên tệp cùng nội dung tệp bí mật.
+3. Nếu được bật, payload được nén bằng zlib.
+4. Payload được mã hóa và xác thực bằng AES-GCM.
+5. Adapter tạo header và nhúng dữ liệu đã mã hóa vào cover media.
+6. Hệ thống tạo stego media để người dùng tải xuống.
+
+### 4.2. Trích xuất
+
+1. Người dùng tải lên stego media và nhập mật khẩu.
+2. Adapter đọc header để xác định độ dài payload.
+3. Adapter trích xuất payload từ các mẫu/pixel/frame.
+4. AES-GCM xác thực và giải mã payload.
+5. Nếu payload đã nén, backend giải nén bằng zlib.
+6. Backend khôi phục tên tệp và ghi nội dung ra tệp kết quả.
+
+## 5. Cấu trúc thư mục
+
+Cấu trúc dưới đây là mô tả khái quát; tên hoặc thư mục phụ có thể khác trong bản nộp cuối.
+
+```text
+multimedia_steganography/
+├── adapters/
+│   ├── image_adapter.py
+│   ├── audio_adapter.py
+│   └── video_adapter.py
+├── core/
+│   ├── bitstream.py
+│   └── media.py
+├── static/
+│   ├── index.html
+│   ├── app.js
+│   └── style.css
+├── uploads/
+├── outputs/
+├── experiments/
+├── server.py
 └── README.md
 ```
 
-- `src/steganography.py`: Cài đặt các hàm nhúng và trích xuất dữ liệu trong ảnh, cùng các hàm mã hóa và giải mã nếu được tổ chức trong mô-đun này.
-- `main.py`: Chạy quy trình xử lý chính trên Python.
-- `app.py`: Giao diện Gradio, nếu sử dụng phiên bản giao diện Python.
-- `secure_steganography.html`: Giao diện HTML/CSS/JavaScript chạy trên trình duyệt.
-- `output/`: Lưu ảnh đã nhúng và tệp được khôi phục.
+Kiểm tra cài đặt:
 
-Cấu trúc thực tế có thể khác tùy theo cách tổ chức mã nguồn.
-
-## 5. Cài đặt
-
-### 5.1. Yêu cầu
-
-- Python 3.10 trở lên được khuyến nghị cho môi trường sử dụng các thư viện của dự án.
-- pip.
-- Ảnh màu RGB làm ảnh chứa dữ liệu.
-- Tệp cần giấu.
-- Mật khẩu để mã hóa và giải mã.
-
-### 5.2. Cài đặt thư viện
-
-Mở Terminal hoặc PowerShell tại thư mục dự án và chạy:
-
-```bash
-pip install pillow cryptography
+```powershell
+python --version
+ffmpeg -version
+ffprobe -version
 ```
 
-Nếu sử dụng giao diện Gradio:
+Cài đặt bằng:
 
-```bash
-pip install gradio
+```powershell
+python -m pip install -r requirements.txt
 ```
 
-Nên sử dụng môi trường ảo để quản lý các thư viện của dự án.
 
-### 6.3. Chạy phiên bản Python
+## 7. Khởi chạy
 
-Nếu chương trình chính nằm trong `main.py`:
+Mở PowerShell tại thư mục dự án, kích hoạt môi trường ảo nếu đã tạo:
 
-```bash
-python main.py
+```powershell
+.\.venv\Scripts\Activate.ps1
 ```
 
-Nếu sử dụng giao diện Gradio:
+Khởi chạy FastAPI:
 
-```bash
-python app.py
+```powershell
+uvicorn server:app
 ```
 
-Sau đó mở địa chỉ localhost được hiển thị trong Terminal.
+Mở trình duyệt tại:
 
+```text
+http://127.0.0.1:8000
+```
+
+Trong giao diện:
+
+- **Hide:** chọn cover media, secret file, mật khẩu; chọn nén nếu cần; nhấn Hide và tải stego media.
+- **Extract:** tải stego media lên, nhập đúng mật khẩu, nhấn Extract và tải tệp được khôi phục.
+
+## 8. Kiểm thử đã thực hiện
+
+### Hình ảnh
+- Đã kiểm thử hide/extract.
+- Tệp bí mật khôi phục có SHA-256 trùng với tệp ban đầu trong phép thử được ghi nhận.
+
+### Âm thanh
+- Đã kiểm thử với cover WAV PCM 16-bit.
+- Một tệp bí mật MP3 được khôi phục byte-for-byte; SHA-256 khớp.
+
+### Video
+- Đã kiểm thử trực tiếp `VideoAdapter` với MP4 mẫu và payload thử nghiệm.
+- Payload trích xuất khớp với payload ban đầu; SHA-256 khớp.
+- Tệp đầu ra MKV dùng video FFV1, pixel format `bgr0`; luồng âm thanh AAC được giữ lại trong phép thử.
+- Thời lượng đầu ra được ghi nhận là 30.528 giây trong phép thử mẫu.
+
+**Phạm vi kết quả:** các kết quả video trên xác nhận phép thử trực tiếp ở cấp adapter. Không nên xem đó là bằng chứng rằng mọi video hoặc toàn bộ quy trình web đều hoạt động trong mọi trường hợp. Trong quá trình tích hợp web đã gặp lỗi FastAPI không thể serialize giá trị `Infinity` của PSNR thành JSON; cần bảo đảm giá trị quality trả về là số hữu hạn hoặc `null` trước khi công bố bản cuối.
+
+## 9. Giới hạn hiện tại
+
+- LSB có thể bị phá hủy bởi các phép biến đổi mất dữ liệu, ví dụ tái mã hóa video bằng codec lossy.
+- Video cần giải mã và mã hóa lại toàn bộ frame, do đó có thể tốn thời gian và dung lượng lưu trữ tạm.
+- Audio adapter giới hạn ở WAV PCM 16-bit.
+- Capacity thực tế phụ thuộc độ phân giải, số frame, số kênh và overhead của header/mã hóa.
+- Tính bí mật của payload phụ thuộc vào mật khẩu và cách sinh/ dẫn xuất khóa được triển khai trong mã nguồn.
+- Việc giấu tin không thay thế cho sao lưu dữ liệu hoặc một hệ thống quản lý khóa chuyên dụng.
+
+## 10. An toàn và sử dụng
+
+- Không dùng mật khẩu yếu hoặc tái sử dụng mật khẩu quan trọng.
+- Không chia sẻ mật khẩu cùng kênh với stego media.
+- Kiểm tra nguồn gốc tệp đầu vào trước khi xử lý.
+- Không chỉnh sửa hoặc tái mã hóa stego media sau khi nhúng nếu muốn bảo toàn payload.
+- Chỉ sử dụng hệ thống với dữ liệu và phương tiện mà bạn có quyền xử lý.
+
+## 11. Tác giả
+
+- **Sinh viên:** Nguyễn Tấn Tài
+- **Mã môn học:** CS232.R11
+- **Giảng viên:** Đỗ Văn Tiến
+- **Thành viên nhóm:** Hứa Mạnh Tân
+
+---
